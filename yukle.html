@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Oyun yükleme</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:#0c2f8a;color:#0b1f57;font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:grid;place-items:center;padding:20px}
+main{background:#fff;border-radius:16px;padding:28px;width:100%;max-width:600px;display:grid;gap:16px}
+h1{margin:0;font-size:30px;line-height:1.15}p{margin:0;overflow-wrap:anywhere}
+button,label.b{font:inherit;font-weight:700;border:0;border-radius:10px;min-height:52px;padding:12px 22px;background:#f5862b;color:#1d0f00;cursor:pointer;text-align:center;display:block}
+button:disabled{opacity:.6}button.q{background:#e3eaff;color:#0b1f57;min-height:44px;padding:8px 16px}
+:focus-visible,label.b:focus-within{outline:3px solid #0c2f8a;outline-offset:3px}
+input{position:absolute;opacity:0;width:1px;height:1px}
+#msg{background:#e3eaff;border-radius:10px;padding:12px 16px;font-weight:600}#msg.bad{background:#ffe0d6;color:#6b1600}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #d3dcf5}
+</style>
+</head>
+<body>
+<main>
+  <h1>Oyun yükleme</h1>
+  <p>Bu sayfa yalnızca yönetici içindir. Oyunları okul sitesine buradan yüklersin.</p>
+  <button id="enter" type="button" disabled>Google ile giriş yap</button>
+  <div id="in" hidden>
+    <p>Giriş yapan: <b id="who"></b></p>
+    <p style="margin:16px 0"><label class="b">Oyun dosyasını seç<input id="file" type="file" accept=".json,.html" multiple></label></p>
+    <ul id="list"></ul>
+    <button id="exit" class="q" type="button">Çıkış</button>
+  </div>
+  <p id="msg" role="status" hidden></p>
+</main>
+<script type="module">
+// Bu bilgiler gizli değildir, her Firebase sitesinde görünür. Korumayı Firestore kuralları sağlar.
+const CFG={apiKey:'AIzaSyCKijNRkMUlqmUvxyBekBKOPCqZM8otleI',authDomain:'hayeren-khagher.firebaseapp.com',projectId:'hayeren-khagher',storageBucket:'hayeren-khagher.firebasestorage.app',messagingSenderId:'243436836931',appId:'1:243436836931:web:abd1fc5db8bd2c33e15cf6'};
+const SDK='https://www.gstatic.com/firebasejs/13.5.1/';
+const NAMES={'aniv':'Անիւ','aniv-yazmali':'Անիւ (գրաւոր)','baragiwt':'Բառագիւտ','tar-ar-tar':'Տառ առ տառ'};
+const PART=900000; // Firestore'da bir belge en çok 1 MB olabilir
+const $=i=>document.getElementById(i);
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').hidden=!t;$('msg').className=bad?'bad':''};
+let A,D,auth,db;
+const why=e=>e.code==='permission-denied'?`Bu hesabın yükleme izni yok: ${auth.currentUser.email}. Firestore kurallarındaki yönetici adresi bununla aynı olmalı.`:'Olmadı: '+(e.code||e.message);
+
+async function list(){
+ const s=await D.getDocs(D.collection(db,'oyunlar'));
+ $('list').replaceChildren(...s.docs.map(d=>{const li=document.createElement('li'),a=document.createElement('b'),t=document.createElement('span'),v=d.data();a.textContent=v.ad;t.textContent=Math.round(v.boyut/1024)+' KB, '+v.tarih.toDate().toLocaleString('tr-TR',{dateStyle:'medium',timeStyle:'short'});li.append(a,t);return li}));
+ return s.size;
+}
+async function put(g){
+ const bytes=new TextEncoder().encode(g.html),n=Math.ceil(bytes.length/PART),ref=D.doc(db,'oyunlar',g.id);
+ const old=await D.getDocs(D.collection(ref,'parcalar')),w=D.writeBatch(db);
+ old.docs.filter(d=>+d.id>=n).forEach(d=>w.delete(d.ref));
+ for(let i=0;i<n;i++)w.set(D.doc(ref,'parcalar',String(i)),{veri:D.Bytes.fromUint8Array(bytes.slice(i*PART,(i+1)*PART))});
+ w.set(ref,{ad:g.ad,parca:n,boyut:bytes.length,tarih:D.serverTimestamp()});
+ await w.commit();
+}
+async function read(f){
+ const t=await f.text();
+ if(/\.json$/i.test(f.name)){
+  const l=JSON.parse(t).oyunlar;
+  if(!Array.isArray(l)||!l.length||l.some(g=>!NAMES[g.id]||typeof g.ad!=='string'||!/<html/i.test(g.html)))throw Error('bu dosya bir oyun paketi değil');
+  return l;
+ }
+ const id=f.name.replace(/( ?\(\d+\))?\.html$/i,'').replace('aniv-oyun','aniv');
+ if(!NAMES[id]||!/<html/i.test(t))throw Error(f.name+' tanınmadı');
+ return [{id,ad:NAMES[id],html:t}];
+}
+$('file').onchange=async e=>{
+ const files=[...e.target.files];if(!files.length)return;
+ e.target.disabled=true;
+ try{
+  const all=(await Promise.all(files.map(read))).flat();
+  for(const [i,g] of all.entries()){say(`Yükleniyor: ${g.ad} (${i+1}/${all.length})`);await put(g)}
+  await list();say(`Tamam, ${all.length} oyun yüklendi.`);
+ }catch(x){console.error(x);say(x instanceof SyntaxError?'Dosya okunamadı. Oyun paketini yeniden indirip dene.':why(x),true)}
+ e.target.disabled=false;e.target.value='';
+};
+$('enter').onclick=async()=>{
+ say('');const p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
+ try{await A.signInWithPopup(auth,p)}
+ catch(e){if(!/popup-closed|cancelled-popup/.test(e.code)){console.error(e);say(e.code==='auth/popup-blocked'?'Tarayıcı pencereyi engelledi. İzin verip yeniden dene.':e.code==='auth/unauthorized-domain'?'Bu site adresi Firebase\'de izinli alan adlarına eklenmemiş: '+location.hostname:'Giriş olmadı: '+e.code,true)}}
+};
+$('exit').onclick=()=>A.signOut(auth);
+try{
+ const [F,a,d]=await Promise.all(['app','auth','firestore-lite'].map(m=>import(SDK+'firebase-'+m+'.js')));A=a;D=d;
+ const app=F.initializeApp(CFG);
+ auth=A.initializeAuth(app,{persistence:A.browserSessionPersistence,popupRedirectResolver:A.browserPopupRedirectResolver});
+ db=D.getFirestore(app);
+ $('enter').disabled=false;
+ A.onAuthStateChanged(auth,async u=>{
+  $('enter').hidden=!!u;$('in').hidden=!u;$('list').replaceChildren();
+  if(!u)return;
+  $('who').textContent=u.email;say('');
+  try{if(!await list())say('Henüz oyun yok. Oyun paketini seçerek başla.')}catch(e){console.error(e);say(why(e),true)}
+ });
+}catch(e){console.error(e);say('Sayfa Firebase\'e bağlanamadı. İnterneti kontrol edip yenile.',true)}
+</script>
+</body>
+</html>
